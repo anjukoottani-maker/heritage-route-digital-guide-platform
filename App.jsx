@@ -5,9 +5,10 @@
  * Optional env: VITE_API_URL (defaults to http://localhost:5000)
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, MapPin, User, Camera, BookOpen, ChevronRight, Plus, X, ArrowLeft } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import { Compass, MapPin, User, Camera, BookOpen, ChevronRight, Plus, X, ArrowLeft, Trash2 } from 'lucide-react';
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
 // Fix default Leaflet marker icon issue in React bundlers
 delete L.Icon.Default.prototype._getIconUrl;
@@ -22,6 +23,7 @@ L.Icon.Default.mergeOptions({
    ============================================================ */
 const API_URL = import.meta.env?.VITE_API_URL ?? 'http://localhost:5000';
 const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=600&q=80';
+const DEFAULT_CENTER = [35.0116, 135.7681];
 
 const VIEWS = [
   { id: 'routes', label: 'Routes' },
@@ -69,6 +71,17 @@ const INITIAL_ROUTES = [
     ],
   },
 ];
+
+function isValidCoords(coords) {
+  return (
+    Array.isArray(coords) &&
+    coords.length === 2 &&
+    typeof coords[0] === 'number' &&
+    typeof coords[1] === 'number' &&
+    !Number.isNaN(coords[0]) &&
+    !Number.isNaN(coords[1])
+  );
+}
 
 /* ============================================================
    2. Shared style tokens
@@ -155,6 +168,17 @@ function Field({ id, label, ...inputProps }) {
   );
 }
 
+function MapRecenter({ center, zoom = 13 }) {
+  const map = useMap();
+  useEffect(() => {
+    if (isValidCoords(center)) {
+      map.setView(center, zoom);
+      setTimeout(() => map.invalidateSize(), 100);
+    }
+  }, [center, zoom, map]);
+  return null;
+}
+
 /* ============================================================
    5. Views
    ============================================================ */
@@ -202,7 +226,8 @@ function RouteSelectionView({ routes, onSelectRoute }) {
 }
 
 function InteractiveMapView({ route, onSelectLandmark, onOpenAR }) {
-  const center = route.center || [35.0116, 135.7681];
+  const center = isValidCoords(route?.center) ? route.center : DEFAULT_CENTER;
+  const stops = Array.isArray(route?.stops) ? route.stops : [];
 
   return (
     <section className="grid grid-cols-1 gap-6 lg:grid-cols-3" aria-label={`Map of ${route.title}`}>
@@ -212,31 +237,34 @@ function InteractiveMapView({ route, onSelectLandmark, onOpenAR }) {
           <p className={`${ui.muted} text-sm`}>{route.city}</p>
         </div>
 
-        {/* Real Leaflet Map Container */}
-        <div className="relative min-h-[420px] flex-1 z-0">
+        <div className="relative h-[420px] w-full z-0">
           <MapContainer center={center} zoom={13} scrollWheelZoom={false} className="h-full w-full">
+            <MapRecenter center={center} zoom={13} />
             <TileLayer
               attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
               url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             />
-            {route.stops.map((stop, i) => (
-              <Marker key={stop.id} position={stop.coords || center}>
-                <Popup>
-                  <div className="p-1">
-                    <span className={ui.era}>{stop.era}</span>
-                    <h4 className="font-bold text-sm mt-1">{i + 1}. {stop.name}</h4>
-                    <p className="text-xs text-gray-600 mt-1 mb-2">{stop.description}</p>
-                    <button
-                      type="button"
-                      onClick={() => onSelectLandmark(stop)}
-                      className="text-xs font-semibold text-[#2F6F68] underline"
-                    >
-                      View landmark details
-                    </button>
-                  </div>
-                </Popup>
-              </Marker>
-            ))}
+            {stops.map((stop, i) => {
+              const pos = isValidCoords(stop.coords) ? stop.coords : center;
+              return (
+                <Marker key={stop.id} position={pos}>
+                  <Popup>
+                    <div className="p-1">
+                      <span className={ui.era}>{stop.era}</span>
+                      <h4 className="font-bold text-sm mt-1">{i + 1}. {stop.name}</h4>
+                      <p className="text-xs text-gray-600 mt-1 mb-2">{stop.description}</p>
+                      <button
+                        type="button"
+                        onClick={() => onSelectLandmark(stop)}
+                        className="text-xs font-semibold text-[#2F6F68] underline"
+                      >
+                        View landmark details
+                      </button>
+                    </div>
+                  </Popup>
+                </Marker>
+              );
+            })}
           </MapContainer>
         </div>
 
@@ -251,7 +279,7 @@ function InteractiveMapView({ route, onSelectLandmark, onOpenAR }) {
       <aside className={`${ui.card} p-5`}>
         <h3 className={`${ui.heading} mb-4 text-lg font-semibold`}>Stops on this route</h3>
         <ol className="space-y-3">
-          {route.stops.map((stop, i) => (
+          {stops.map((stop, i) => (
             <li key={stop.id}>
               <button
                 type="button"
@@ -399,20 +427,19 @@ function AddRouteDialog({ onClose, onSave }) {
     if (!form.title.trim() || !form.city.trim()) return;
     const stopCount = Math.min(Math.max(parseInt(form.stops, 10) || 2, 1), 12);
     const base = Date.now();
-    const defaultCoords = [35.0116, 135.7681];
     onSave({
       id: base,
       title: form.title.trim(),
       city: form.city.trim(),
       duration: form.duration.trim() || '2 hours',
       image: FALLBACK_IMAGE,
-      center: defaultCoords,
+      center: DEFAULT_CENTER,
       stops: Array.from({ length: stopCount }, (_, i) => ({
         id: base + i + 1,
         name: `Stop ${i + 1}`,
         era: 'Period to be added',
         description: 'Add a description for this stop.',
-        coords: [defaultCoords[0] + (i * 0.005), defaultCoords[1] + (i * 0.005)],
+        coords: [DEFAULT_CENTER[0] + i * 0.005, DEFAULT_CENTER[1] + i * 0.005],
       })),
     });
   };
@@ -453,7 +480,7 @@ function AddRouteDialog({ onClose, onSave }) {
   );
 }
 
-function AdminPanelView({ routes, onAddRoute }) {
+function AdminPanelView({ routes, onAddRoute, onDeleteRoute, onInspectRoute }) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const closeDialog = useCallback(() => setDialogOpen(false), []);
 
@@ -481,6 +508,39 @@ function AdminPanelView({ routes, onAddRoute }) {
           </div>
         ))}
       </dl>
+
+      <div className={`${ui.card} p-5`}>
+        <h3 className={`${ui.heading} mb-4 text-lg font-semibold`}>Manage routes</h3>
+        {routes.length === 0 ? (
+          <p className={`${ui.muted} text-sm`}>No routes available. Click "Add route" to create one.</p>
+        ) : (
+          <ul className="divide-y divide-[#DAD8D0]">
+            {routes.map((route) => (
+              <li key={route.id} className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                <div>
+                  <p className="font-semibold text-sm">{route.title}</p>
+                  <p className={`${ui.muted} text-xs`}>
+                    {route.city} · {route.duration} · {route.stops.length} {route.stops.length === 1 ? 'stop' : 'stops'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => onInspectRoute(route)} className={ui.btnSecondary}>
+                    Open map
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteRoute(route.id)}
+                    aria-label={`Delete ${route.title}`}
+                    className={`${ui.btnSecondary} text-rose-700 hover:bg-rose-50`}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {dialogOpen && (
         <AddRouteDialog
@@ -527,7 +587,19 @@ export default function App() {
 
   const openRoute = (route) => { setSelectedRoute(route); setView('map'); };
   const openLandmark = (landmark) => { setSelectedLandmark(landmark); setView('landmark'); };
-  const addRoute = (route) => setRoutes((prev) => [route, ...prev]);
+  const addRoute = (route) => {
+    setRoutes((prev) => [route, ...prev]);
+    setSelectedRoute(route);
+  };
+  const deleteRoute = (routeId) => {
+    setRoutes((prev) => {
+      const next = prev.filter((r) => r.id !== routeId);
+      if (selectedRoute?.id === routeId) {
+        setSelectedRoute(next[0] ?? null);
+      }
+      return next;
+    });
+  };
   const login = (name) => { setUser({ name, role: 'visitor' }); setView('routes'); };
 
   const activeNav = view === 'landmark' ? 'map' : view;
@@ -579,12 +651,21 @@ export default function App() {
 
       <main className="mx-auto w-full max-w-7xl flex-1 p-6">
         {view === 'routes' && <RouteSelectionView routes={routes} onSelectRoute={openRoute} />}
-        {view === 'map' && <InteractiveMapView route={activeRoute} onSelectLandmark={openLandmark} onOpenAR={() => setView('ar')} />}
+        {view === 'map' && activeRoute && (
+          <InteractiveMapView route={activeRoute} onSelectLandmark={openLandmark} onOpenAR={() => setView('ar')} />
+        )}
         {view === 'landmark' && selectedLandmark && (
           <LandmarkDetailView landmark={selectedLandmark} onBack={() => setView('map')} onOpenAR={() => setView('ar')} />
         )}
         {view === 'ar' && <ARViewerView />}
-        {view === 'admin' && <AdminPanelView routes={routes} onAddRoute={addRoute} />}
+        {view === 'admin' && (
+          <AdminPanelView
+            routes={routes}
+            onAddRoute={addRoute}
+            onDeleteRoute={deleteRoute}
+            onInspectRoute={openRoute}
+          />
+        )}
         {view === 'login' && <LoginView onLogin={login} />}
       </main>
 
@@ -594,3 +675,9 @@ export default function App() {
     </div>
   );
 }
+
+
+
+ 
+
+          
